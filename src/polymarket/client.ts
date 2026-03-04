@@ -1,4 +1,4 @@
-import { Wallet, Contract, providers, utils } from "ethers";
+import { Wallet, Contract, providers, utils, BigNumber } from "ethers";
 import { ClobClient, SignatureType, Side } from "@polymarket/clob-client";
 import type { ApiKeyCreds } from "@polymarket/clob-client";
 import { BuilderConfig } from "@polymarket/builder-signing-sdk";
@@ -196,6 +196,35 @@ export class PolymarketClient {
       .filter(Boolean) as RedeemablePosition[];
   }
 
+  /**
+   * Returns EIP-1559 gas overrides for Polygon transactions.
+   * Fetches the current network fee data and applies a 50% buffer so the
+   * transaction clears Polygon's minimum tip (currently 25 gwei) even during
+   * mild congestion. Values are floored at 30 gwei tip / 100 gwei maxFee.
+   */
+  private async polygonGasOverrides(): Promise<{
+    maxPriorityFeePerGas: BigNumber;
+    maxFeePerGas: BigNumber;
+  }> {
+    const FLOOR_TIP = utils.parseUnits("30", "gwei");
+    const FLOOR_MAX = utils.parseUnits("100", "gwei");
+    try {
+      const feeData = await this.wallet.provider!.getFeeData();
+      const tip = feeData.maxPriorityFeePerGas ?? BigNumber.from(0);
+      const base = feeData.maxFeePerGas ?? BigNumber.from(0);
+      // 1.5× buffer on whatever the network reports
+      const maxPriorityFeePerGas = tip.mul(3).div(2).lt(FLOOR_TIP)
+        ? FLOOR_TIP
+        : tip.mul(3).div(2);
+      const maxFeePerGas = base.mul(3).div(2).lt(FLOOR_MAX)
+        ? FLOOR_MAX
+        : base.mul(3).div(2);
+      return { maxPriorityFeePerGas, maxFeePerGas };
+    } catch {
+      return { maxPriorityFeePerGas: FLOOR_TIP, maxFeePerGas: FLOOR_MAX };
+    }
+  }
+
   async redeemWinnings(conditionId: string): Promise<void> {
     if (this.config.dryRun) {
       this.logger.info("dry-run redeem winnings", { conditionId });
@@ -204,13 +233,16 @@ export class PolymarketClient {
     const conditionIdPadded = conditionId.startsWith("0x")
       ? conditionId
       : `0x${conditionId}`;
+    const gas = await this.polygonGasOverrides();
     const ctf = new Contract(CTF_ADDRESS, CTF_ABI, this.wallet);
-    await ctf["redeemPositions(address,bytes32,bytes32,uint256[])"](
+    const tx = await ctf["redeemPositions(address,bytes32,bytes32,uint256[])"](
       USDC_ADDRESS,
       utils.hexZeroPad("0x", 32),
       conditionIdPadded,
       [1, 2],
+      gas,
     );
+    await tx.wait();
   }
 
   async mergePositions(conditionId: string, upTokenId: string, mergeSize: number): Promise<void> {
@@ -222,22 +254,29 @@ export class PolymarketClient {
       this.logger.info("dry-run merge positions", { conditionId, mergeSize });
       return;
     }
-    const negRisk = await this.clobClient.getNegRisk(upTokenId);
+    const [negRisk, gas] = await Promise.all([
+      this.clobClient.getNegRisk(upTokenId),
+      this.polygonGasOverrides(),
+    ]);
     if (negRisk) {
       const adapter = new Contract(NEG_RISK_ADAPTER_ADDRESS, NEG_RISK_MERGE_ABI, this.wallet);
-      await adapter["mergePositions(bytes32,uint256)"](
+      const tx = await adapter["mergePositions(bytes32,uint256)"](
         utils.hexZeroPad(conditionId, 32),
         amount,
+        gas,
       );
+      await tx.wait();
     } else {
       const ctf = new Contract(CTF_ADDRESS, CTF_ABI, this.wallet);
-      await ctf["mergePositions(address,bytes32,bytes32,uint256[],uint256)"](
+      const tx = await ctf["mergePositions(address,bytes32,bytes32,uint256[],uint256)"](
         USDC_ADDRESS,
         utils.hexZeroPad("0x", 32),
         utils.hexZeroPad(conditionId, 32),
         [1, 2],
         amount,
+        gas,
       );
+      await tx.wait();
     }
   }
 
