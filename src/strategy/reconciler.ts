@@ -53,10 +53,10 @@ export function reconcileEventState(state: EventOrderState, config: BotConfig): 
     });
   }
 
-  const postMergeUpSize = state.upPositionSize - mergeSize;
-  const postMergeDownSize = state.downPositionSize - mergeSize;
-  const hasUp = upOrders.length > 0 || postMergeUpSize > 0 || state.upTraded;
-  const hasDown = downOrders.length > 0 || postMergeDownSize > 0 || state.downTraded;
+  // Use the pre-merge position size: if we hold (or held) a token this cycle,
+  // the side has already been entered and must not be re-ordered.
+  const hasUp = upOrders.length > 0 || state.upPositionSize > 0 || state.upTraded;
+  const hasDown = downOrders.length > 0 || state.downPositionSize > 0 || state.downTraded;
   if (!hasUp) {
     actions.push({
       type: "PLACE_UP",

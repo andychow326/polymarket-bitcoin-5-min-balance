@@ -52,23 +52,24 @@ describe("reconcileEventState", () => {
     expect(actions.map((a) => a.type)).toEqual(["PLACE_DOWN"]);
   });
 
-  it("merges equal positions and re-orders both sides", () => {
+  it("merges equal positions without re-ordering (side already entered)", () => {
     const actions = reconcileEventState(
       state({ upPositionSize: 5, downPositionSize: 5 }),
       cfg
     );
-    expect(actions.map((a) => a.type)).toEqual(["MERGE_POSITIONS", "PLACE_UP", "PLACE_DOWN"]);
+    // Both positions existed this cycle → both sides already entered; only merge
+    expect(actions.map((a) => a.type)).toEqual(["MERGE_POSITIONS"]);
     const merge = actions[0] as { type: "MERGE_POSITIONS"; mergeSize: number };
     expect(merge.mergeSize).toBe(5);
   });
 
-  it("merges minimum and re-orders the side that goes to zero", () => {
+  it("merges unequal positions without re-ordering either side", () => {
     const actions = reconcileEventState(
       state({ upPositionSize: 5, downPositionSize: 3 }),
       cfg
     );
-    // mergeSize=3; post-merge up=2 (covered), down=0 (needs order)
-    expect(actions.map((a) => a.type)).toEqual(["MERGE_POSITIONS", "PLACE_DOWN"]);
+    // Both sides had positions this cycle → already entered; only merge
+    expect(actions.map((a) => a.type)).toEqual(["MERGE_POSITIONS"]);
     const merge = actions[0] as { type: "MERGE_POSITIONS"; mergeSize: number };
     expect(merge.mergeSize).toBe(3);
   });
