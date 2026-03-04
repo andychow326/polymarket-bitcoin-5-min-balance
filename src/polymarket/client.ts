@@ -2,9 +2,15 @@ import { Wallet, Contract, providers, utils, BigNumber } from "ethers";
 import { ClobClient, SignatureType, Side } from "@polymarket/clob-client";
 import type { ApiKeyCreds } from "@polymarket/clob-client";
 import { BuilderConfig } from "@polymarket/builder-signing-sdk";
+import { RelayClient, RelayerTxType } from "@polymarket/builder-relayer-client";
 import { BotConfig } from "../config.js";
 import { Logger } from "../log.js";
-import { OpenOrder, PlaceOrderInput, Position, RedeemablePosition } from "../types.js";
+import {
+  OpenOrder,
+  PlaceOrderInput,
+  Position,
+  RedeemablePosition,
+} from "../types.js";
 
 export interface GammaMarket {
   id?: string | number;
@@ -176,7 +182,10 @@ export class PolymarketClient {
     upTokenId: string,
     downTokenId: string,
   ): Promise<{ upTraded: boolean; downTraded: boolean }> {
-    const trades = await this.clobClient.getTrades({ market: conditionId }, true);
+    const trades = await this.clobClient.getTrades(
+      { market: conditionId },
+      true,
+    );
     let upTraded = false;
     let downTraded = false;
     for (const trade of trades) {
@@ -195,7 +204,9 @@ export class PolymarketClient {
     await this.ensureOk(response, "fetchRedeemablePositions");
     const raw = (await response.json()) as unknown[];
     if (!Array.isArray(raw)) {
-      throw new Error(`Unexpected redeemable positions payload: ${JSON.stringify(raw)}`);
+      throw new Error(
+        `Unexpected redeemable positions payload: ${JSON.stringify(raw)}`,
+      );
     }
     return raw
       .map((entry) => this.toRedeemablePosition(entry))
@@ -239,6 +250,46 @@ export class PolymarketClient {
     const conditionIdPadded = conditionId.startsWith("0x")
       ? conditionId
       : `0x${conditionId}`;
+
+    const { builderApiKey, builderApiSecret, builderPassphrase } = this.config;
+    if (builderApiKey && builderApiSecret && builderPassphrase) {
+      // Gasless path: route through the Polymarket builder relayer so the
+      // proxy wallet doesn't need MATIC for gas.
+      const builderConfig = new BuilderConfig({
+        localBuilderCreds: {
+          key: builderApiKey,
+          secret: builderApiSecret,
+          passphrase: builderPassphrase,
+        },
+      });
+      const relayClient = new RelayClient(
+        "https://relayer-v2.polymarket.com/",
+        137,
+        this.wallet,
+        builderConfig,
+        RelayerTxType.PROXY,
+      );
+      const ctfIface = new utils.Interface([
+        "function redeemPositions(address collateralToken, bytes32 parentCollectionId, bytes32 conditionId, uint256[] indexSets)",
+      ]);
+      const data = ctfIface.encodeFunctionData("redeemPositions", [
+        USDC_ADDRESS,
+        utils.hexZeroPad("0x", 32),
+        conditionIdPadded,
+        [1, 2],
+      ]);
+      const response = await relayClient.execute(
+        [{ to: CTF_ADDRESS, data, value: "0" }],
+        "Redeem winnings",
+      );
+      await response.wait();
+      return;
+    }
+
+    // Fallback: direct on-chain call (requires MATIC for gas in the wallet).
+    this.logger.warn("redeem_via_direct_call_no_builder_creds", {
+      conditionId,
+    });
     const gas = await this.polygonGasOverrides();
     const ctf = new Contract(CTF_ADDRESS, CTF_ABI, this.wallet);
     const tx = await ctf["redeemPositions(address,bytes32,bytes32,uint256[])"](
@@ -270,12 +321,26 @@ export class PolymarketClient {
       this.polygonGasOverrides(),
     ]);
     if (negRisk) {
-      const adapter = new Contract(NEG_RISK_ADAPTER_ADDRESS, NEG_RISK_MERGE_ABI, this.wallet);
+      const adapter = new Contract(
+        NEG_RISK_ADAPTER_ADDRESS,
+        NEG_RISK_MERGE_ABI,
+        this.wallet,
+      );
       const [upBal, downBal]: [BigNumber, BigNumber] = await Promise.all([
-        adapter["balanceOf(address,uint256)"](this.wallet.address, BigInt(upTokenId)) as Promise<BigNumber>,
-        adapter["balanceOf(address,uint256)"](this.wallet.address, BigInt(downTokenId)) as Promise<BigNumber>,
+        adapter["balanceOf(address,uint256)"](
+          this.wallet.address,
+          BigInt(upTokenId),
+        ) as Promise<BigNumber>,
+        adapter["balanceOf(address,uint256)"](
+          this.wallet.address,
+          BigInt(downTokenId),
+        ) as Promise<BigNumber>,
       ]);
-      const amount = bigIntMin(requestedAmount, upBal.toBigInt(), downBal.toBigInt());
+      const amount = bigIntMin(
+        requestedAmount,
+        upBal.toBigInt(),
+        downBal.toBigInt(),
+      );
       if (amount <= 0n) {
         this.logger.warn("merge_skipped_insufficient_on_chain_balance", {
           conditionId,
@@ -294,10 +359,20 @@ export class PolymarketClient {
     } else {
       const ctf = new Contract(CTF_ADDRESS, CTF_ABI, this.wallet);
       const [upBal, downBal]: [BigNumber, BigNumber] = await Promise.all([
-        ctf["balanceOf(address,uint256)"](this.wallet.address, BigInt(upTokenId)) as Promise<BigNumber>,
-        ctf["balanceOf(address,uint256)"](this.wallet.address, BigInt(downTokenId)) as Promise<BigNumber>,
+        ctf["balanceOf(address,uint256)"](
+          this.wallet.address,
+          BigInt(upTokenId),
+        ) as Promise<BigNumber>,
+        ctf["balanceOf(address,uint256)"](
+          this.wallet.address,
+          BigInt(downTokenId),
+        ) as Promise<BigNumber>,
       ]);
-      const amount = bigIntMin(requestedAmount, upBal.toBigInt(), downBal.toBigInt());
+      const amount = bigIntMin(
+        requestedAmount,
+        upBal.toBigInt(),
+        downBal.toBigInt(),
+      );
       if (amount <= 0n) {
         this.logger.warn("merge_skipped_insufficient_on_chain_balance", {
           conditionId,
@@ -307,7 +382,9 @@ export class PolymarketClient {
         });
         return;
       }
-      const tx = await ctf["mergePositions(address,bytes32,bytes32,uint256[],uint256)"](
+      const tx = await ctf[
+        "mergePositions(address,bytes32,bytes32,uint256[],uint256)"
+      ](
         USDC_ADDRESS,
         utils.hexZeroPad("0x", 32),
         utils.hexZeroPad(conditionId, 32),
@@ -335,7 +412,9 @@ export class PolymarketClient {
         typeof errData?.heartbeat_id === "string" ? errData.heartbeat_id : null;
       if (recoveredId) {
         this.heartbeatId = recoveredId;
-        this.logger.warn("heartbeat_id_recovered", { heartbeat_id: recoveredId });
+        this.logger.warn("heartbeat_id_recovered", {
+          heartbeat_id: recoveredId,
+        });
       } else {
         this.logger.warn("heartbeat_failed", {
           error: error instanceof Error ? error.message : String(error),

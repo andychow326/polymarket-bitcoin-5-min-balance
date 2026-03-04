@@ -15,6 +15,10 @@ export interface BotConfig {
   healthPort: number;
   logLevel: "debug" | "info" | "warn" | "error";
   dryRun: boolean;
+  /** Builder API credentials — required for gasless reward claiming via the relayer. */
+  builderApiKey?: string;
+  builderApiSecret?: string;
+  builderPassphrase?: string;
 }
 
 function required(name: string): string {
@@ -123,5 +127,14 @@ export function loadConfig(): BotConfig {
     healthPort: asInt("HEALTH_PORT", 8080),
     logLevel: parseLogLevel(process.env.LOG_LEVEL),
     dryRun: asBool("DRY_RUN", false),
+    ...(process.env.POLY_BUILDER_API_KEY?.trim()
+      ? { builderApiKey: process.env.POLY_BUILDER_API_KEY.trim() }
+      : {}),
+    ...(process.env.POLY_BUILDER_API_SECRET?.trim()
+      ? { builderApiSecret: process.env.POLY_BUILDER_API_SECRET.trim() }
+      : {}),
+    ...(process.env.POLY_BUILDER_PASSPHRASE?.trim()
+      ? { builderPassphrase: process.env.POLY_BUILDER_PASSPHRASE.trim() }
+      : {}),
   };
 }
