@@ -5,6 +5,7 @@ export interface BotConfig {
   clobBaseUrl: string;
   gammaBaseUrl: string;
   dataApiBaseUrl: string;
+  polygonRpcUrl: string;
   orderPrice: number;
   orderSizeShares: number;
   scanIntervalSeconds: number;
@@ -110,6 +111,8 @@ export function loadConfig(): BotConfig {
       process.env.GAMMA_BASE_URL?.trim() || "https://gamma-api.polymarket.com",
     dataApiBaseUrl:
       process.env.DATA_API_BASE_URL?.trim() || "https://data-api.polymarket.com",
+    polygonRpcUrl:
+      process.env.POLYGON_RPC_URL?.trim() || "https://polygon-rpc.com",
     orderPrice: parsePrice(process.env.ORDER_PRICE),
     orderSizeShares: asPositiveNumber("ORDER_SIZE_SHARES"),
     scanIntervalSeconds: asInt("SCAN_INTERVAL_SECONDS", 15),

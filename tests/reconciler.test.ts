@@ -50,15 +50,28 @@ describe("reconcileEventState", () => {
     expect(actions.map((a) => a.type)).toEqual(["PLACE_DOWN"]);
   });
 
-  it("does not place when position already held on both sides", () => {
+  it("merges equal positions and re-orders both sides", () => {
     const actions = reconcileEventState(
       state({ upPositionSize: 5, downPositionSize: 5 }),
       cfg
     );
-    expect(actions.map((a) => a.type)).toEqual(["NOOP"]);
+    expect(actions.map((a) => a.type)).toEqual(["MERGE_POSITIONS", "PLACE_UP", "PLACE_DOWN"]);
+    const merge = actions[0] as { type: "MERGE_POSITIONS"; mergeSize: number };
+    expect(merge.mergeSize).toBe(5);
   });
 
-  it("does not place up when only up position held", () => {
+  it("merges minimum and re-orders the side that goes to zero", () => {
+    const actions = reconcileEventState(
+      state({ upPositionSize: 5, downPositionSize: 3 }),
+      cfg
+    );
+    // mergeSize=3; post-merge up=2 (covered), down=0 (needs order)
+    expect(actions.map((a) => a.type)).toEqual(["MERGE_POSITIONS", "PLACE_DOWN"]);
+    const merge = actions[0] as { type: "MERGE_POSITIONS"; mergeSize: number };
+    expect(merge.mergeSize).toBe(3);
+  });
+
+  it("does not place up when only up position held (no merge)", () => {
     const actions = reconcileEventState(
       state({ upPositionSize: 5 }),
       cfg
@@ -66,7 +79,7 @@ describe("reconcileEventState", () => {
     expect(actions.map((a) => a.type)).toEqual(["PLACE_DOWN"]);
   });
 
-  it("does not place down when only down position held", () => {
+  it("does not place down when only down position held (no merge)", () => {
     const actions = reconcileEventState(
       state({ downPositionSize: 5 }),
       cfg

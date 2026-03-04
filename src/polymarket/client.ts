@@ -1,4 +1,4 @@
-import { Wallet } from "ethers";
+import { Wallet, Contract, providers, utils } from "ethers";
 import { ClobClient, SignatureType, Side } from "@polymarket/clob-client";
 import type { ApiKeyCreds } from "@polymarket/clob-client";
 import { BuilderConfig } from "@polymarket/builder-signing-sdk";
@@ -41,6 +41,18 @@ interface PlaceOrderResult {
 
 const FIXED_POINT_DIVISOR = 1_000_000;
 
+// Polygon mainnet contract addresses (from @polymarket/clob-client config)
+const CTF_ADDRESS = "0x4D97DCd97eC945f40cF65F87097ACe5EA0476045";
+const NEG_RISK_ADAPTER_ADDRESS = "0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296";
+const USDC_ADDRESS = "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174";
+
+const CTF_MERGE_ABI = [
+  "function mergePositions(address collateralToken, bytes32 parentCollectionId, bytes32 conditionId, uint256[] calldata partition, uint256 amount) external",
+];
+const NEG_RISK_MERGE_ABI = [
+  "function mergePositions(bytes32 conditionId, uint256 amount) external",
+];
+
 export class PolymarketClient {
   private clobClient: ClobClient;
   private readonly wallet: Wallet;
@@ -53,7 +65,8 @@ export class PolymarketClient {
     const pk = config.polyPrivateKey.startsWith("0x")
       ? config.polyPrivateKey
       : `0x${config.polyPrivateKey}`;
-    this.wallet = new Wallet(pk);
+    const provider = new providers.JsonRpcProvider(config.polygonRpcUrl);
+    this.wallet = new Wallet(pk, provider);
     // Start with an L1-only client (signer only, no API creds).
     // initialize() will upgrade it to a full L2 client.
     this.clobClient = this.buildClobClient(undefined);
@@ -149,6 +162,34 @@ export class PolymarketClient {
       return;
     }
     await this.clobClient.cancelOrder({ orderID: orderId });
+  }
+
+  async mergePositions(conditionId: string, upTokenId: string, mergeSize: number): Promise<void> {
+    const amount = BigInt(Math.round(mergeSize * FIXED_POINT_DIVISOR));
+    if (amount <= 0n) {
+      return;
+    }
+    if (this.config.dryRun) {
+      this.logger.info("dry-run merge positions", { conditionId, mergeSize });
+      return;
+    }
+    const negRisk = await this.clobClient.getNegRisk(upTokenId);
+    if (negRisk) {
+      const adapter = new Contract(NEG_RISK_ADAPTER_ADDRESS, NEG_RISK_MERGE_ABI, this.wallet);
+      await adapter["mergePositions(bytes32,uint256)"](
+        utils.hexZeroPad(conditionId, 32),
+        amount,
+      );
+    } else {
+      const ctf = new Contract(CTF_ADDRESS, CTF_MERGE_ABI, this.wallet);
+      await ctf["mergePositions(address,bytes32,bytes32,uint256[],uint256)"](
+        USDC_ADDRESS,
+        utils.hexZeroPad("0x", 32),
+        utils.hexZeroPad(conditionId, 32),
+        [1, 2],
+        amount,
+      );
+    }
   }
 
   async sendHeartbeat(): Promise<void> {

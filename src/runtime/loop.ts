@@ -81,6 +81,7 @@ export async function runDaemonLoop({
       let ordersPlacedUp = 0;
       let ordersPlacedDown = 0;
       let ordersCancelled = 0;
+      let positionsMerged = 0;
 
       for (const event of events) {
         const bucket = grouped.get(event.eventId) ?? { up: [], down: [] };
@@ -98,6 +99,7 @@ export async function runDaemonLoop({
         ordersPlacedUp += counters.ordersPlacedUp;
         ordersPlacedDown += counters.ordersPlacedDown;
         ordersCancelled += counters.ordersCancelled;
+        positionsMerged += counters.positionsMerged;
       }
 
       health.lastSyncOkAt = new Date().toISOString();
@@ -109,6 +111,7 @@ export async function runDaemonLoop({
         orders_placed_up: ordersPlacedUp,
         orders_placed_down: ordersPlacedDown,
         orders_cancelled: ordersCancelled,
+        positions_merged: positionsMerged,
       });
     } catch (error) {
       health.consecutiveFailures += 1;

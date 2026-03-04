@@ -42,8 +42,21 @@ export function reconcileEventState(state: EventOrderState, config: BotConfig): 
     }
   }
 
-  const hasUp = upOrders.length > 0 || state.upPositionSize > 0;
-  const hasDown = downOrders.length > 0 || state.downPositionSize > 0;
+  const mergeSize = Math.min(state.upPositionSize, state.downPositionSize);
+  if (mergeSize > 0) {
+    actions.push({
+      type: "MERGE_POSITIONS",
+      conditionId: state.event.eventId,
+      upTokenId: state.event.upTokenId,
+      mergeSize,
+      reason: "complementary_positions_held",
+    });
+  }
+
+  const postMergeUpSize = state.upPositionSize - mergeSize;
+  const postMergeDownSize = state.downPositionSize - mergeSize;
+  const hasUp = upOrders.length > 0 || postMergeUpSize > 0;
+  const hasDown = downOrders.length > 0 || postMergeDownSize > 0;
   if (!hasUp) {
     actions.push({
       type: "PLACE_UP",

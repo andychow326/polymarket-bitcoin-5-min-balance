@@ -7,6 +7,7 @@ export interface EnforcementCounters {
   ordersPlacedUp: number;
   ordersPlacedDown: number;
   ordersCancelled: number;
+  positionsMerged: number;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -22,7 +23,8 @@ export async function enforceActions(
   const counters: EnforcementCounters = {
     ordersPlacedUp: 0,
     ordersPlacedDown: 0,
-    ordersCancelled: 0
+    ordersCancelled: 0,
+    positionsMerged: 0,
   };
   for (const action of actions) {
     if (action.type === "NOOP") {
@@ -32,6 +34,17 @@ export async function enforceActions(
       await client.cancelOrder(action.orderId);
       counters.ordersCancelled += 1;
       logger.info("order_cancelled", { orderId: action.orderId, reason: action.reason });
+      await sleep(120);
+      continue;
+    }
+    if (action.type === "MERGE_POSITIONS") {
+      await client.mergePositions(action.conditionId, action.upTokenId, action.mergeSize);
+      counters.positionsMerged += 1;
+      logger.info("positions_merged", {
+        conditionId: action.conditionId,
+        mergeSize: action.mergeSize,
+        reason: action.reason,
+      });
       await sleep(120);
       continue;
     }
