@@ -4,7 +4,7 @@ import type { ApiKeyCreds } from "@polymarket/clob-client";
 import { BuilderConfig } from "@polymarket/builder-signing-sdk";
 import { BotConfig } from "../config.js";
 import { Logger } from "../log.js";
-import { OpenOrder, PlaceOrderInput, Position } from "../types.js";
+import { OpenOrder, PlaceOrderInput, Position, RedeemablePosition } from "../types.js";
 
 export interface GammaMarket {
   id?: string | number;
@@ -46,8 +46,9 @@ const CTF_ADDRESS = "0x4D97DCd97eC945f40cF65F87097ACe5EA0476045";
 const NEG_RISK_ADAPTER_ADDRESS = "0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296";
 const USDC_ADDRESS = "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174";
 
-const CTF_MERGE_ABI = [
+const CTF_ABI = [
   "function mergePositions(address collateralToken, bytes32 parentCollectionId, bytes32 conditionId, uint256[] calldata partition, uint256 amount) external",
+  "function redeemPositions(address collateralToken, bytes32 parentCollectionId, bytes32 conditionId, uint256[] calldata indexSets) external",
 ];
 const NEG_RISK_MERGE_ABI = [
   "function mergePositions(bytes32 conditionId, uint256 amount) external",
@@ -164,6 +165,38 @@ export class PolymarketClient {
     await this.clobClient.cancelOrder({ orderID: orderId });
   }
 
+  async fetchRedeemablePositions(): Promise<RedeemablePosition[]> {
+    const url = new URL("/positions", this.config.dataApiBaseUrl);
+    url.searchParams.set("user", this.config.polyAddress);
+    url.searchParams.set("redeemable", "true");
+    const response = await fetch(url);
+    await this.ensureOk(response, "fetchRedeemablePositions");
+    const raw = (await response.json()) as unknown[];
+    if (!Array.isArray(raw)) {
+      throw new Error(`Unexpected redeemable positions payload: ${JSON.stringify(raw)}`);
+    }
+    return raw
+      .map((entry) => this.toRedeemablePosition(entry))
+      .filter(Boolean) as RedeemablePosition[];
+  }
+
+  async redeemWinnings(conditionId: string): Promise<void> {
+    if (this.config.dryRun) {
+      this.logger.info("dry-run redeem winnings", { conditionId });
+      return;
+    }
+    const conditionIdPadded = conditionId.startsWith("0x")
+      ? conditionId
+      : `0x${conditionId}`;
+    const ctf = new Contract(CTF_ADDRESS, CTF_ABI, this.wallet);
+    await ctf["redeemPositions(address,bytes32,bytes32,uint256[])"](
+      USDC_ADDRESS,
+      utils.hexZeroPad("0x", 32),
+      conditionIdPadded,
+      [1, 2],
+    );
+  }
+
   async mergePositions(conditionId: string, upTokenId: string, mergeSize: number): Promise<void> {
     const amount = BigInt(Math.round(mergeSize * FIXED_POINT_DIVISOR));
     if (amount <= 0n) {
@@ -181,7 +214,7 @@ export class PolymarketClient {
         amount,
       );
     } else {
-      const ctf = new Contract(CTF_ADDRESS, CTF_MERGE_ABI, this.wallet);
+      const ctf = new Contract(CTF_ADDRESS, CTF_ABI, this.wallet);
       await ctf["mergePositions(address,bytes32,bytes32,uint256[],uint256)"](
         USDC_ADDRESS,
         utils.hexZeroPad("0x", 32),
@@ -201,6 +234,20 @@ export class PolymarketClient {
         error: error instanceof Error ? error.message : String(error),
       });
     }
+  }
+
+  private toRedeemablePosition(entry: unknown): RedeemablePosition | undefined {
+    if (typeof entry !== "object" || entry === null) {
+      return undefined;
+    }
+    const o = entry as Record<string, unknown>;
+    const tokenId = String(o.asset ?? "");
+    const conditionId = String(o.conditionId ?? o.condition_id ?? "");
+    const size = Number(o.size ?? 0);
+    if (!tokenId || !conditionId || Number.isNaN(size) || size <= 0) {
+      return undefined;
+    }
+    return { tokenId, conditionId, size };
   }
 
   private toPosition(entry: unknown): Position | undefined {

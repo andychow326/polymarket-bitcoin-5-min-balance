@@ -124,10 +124,47 @@ export async function runDaemonLoop({
     }
   };
 
+  let claiming = false;
+
+  const claimCycle = async (): Promise<void> => {
+    if (claiming) {
+      return;
+    }
+    claiming = true;
+    try {
+      const redeemable = await client.fetchRedeemablePositions();
+      const seen = new Set<string>();
+      let rewardsClaimed = 0;
+      for (const pos of redeemable) {
+        if (seen.has(pos.conditionId)) {
+          continue;
+        }
+        seen.add(pos.conditionId);
+        await client.redeemWinnings(pos.conditionId);
+        rewardsClaimed += 1;
+        logger.info("rewards_claimed", { conditionId: pos.conditionId, size: pos.size });
+      }
+      if (rewardsClaimed > 0) {
+        logger.info("claim_cycle_complete", { rewards_claimed: rewardsClaimed });
+      }
+    } catch (error) {
+      logger.warn("claim_cycle_failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      claiming = false;
+    }
+  };
+
   await runCycle();
   setInterval(() => {
     void runCycle();
   }, config.scanIntervalSeconds * 1000);
+
+  void claimCycle();
+  setInterval(() => {
+    void claimCycle();
+  }, 60_000);
 
   setInterval(() => {
     void client.sendHeartbeat();

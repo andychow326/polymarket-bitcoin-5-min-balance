@@ -27,6 +27,12 @@ export interface Position {
   size: number;
 }
 
+export interface RedeemablePosition {
+  tokenId: string;
+  conditionId: string;
+  size: number;
+}
+
 export interface EventOrderState {
   event: EligibleEvent;
   up: OpenOrder[];
