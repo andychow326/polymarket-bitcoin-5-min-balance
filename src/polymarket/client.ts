@@ -49,10 +49,16 @@ const USDC_ADDRESS = "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174";
 const CTF_ABI = [
   "function mergePositions(address collateralToken, bytes32 parentCollectionId, bytes32 conditionId, uint256[] calldata partition, uint256 amount) external",
   "function redeemPositions(address collateralToken, bytes32 parentCollectionId, bytes32 conditionId, uint256[] calldata indexSets) external",
+  "function balanceOf(address account, uint256 id) external view returns (uint256)",
 ];
 const NEG_RISK_MERGE_ABI = [
   "function mergePositions(bytes32 conditionId, uint256 amount) external",
+  "function balanceOf(address account, uint256 id) external view returns (uint256)",
 ];
+
+function bigIntMin(...values: bigint[]): bigint {
+  return values.reduce((a, b) => (a < b ? a : b));
+}
 
 export class PolymarketClient {
   private clobClient: ClobClient;
@@ -245,9 +251,14 @@ export class PolymarketClient {
     await tx.wait();
   }
 
-  async mergePositions(conditionId: string, upTokenId: string, mergeSize: number): Promise<void> {
-    const amount = BigInt(Math.round(mergeSize * FIXED_POINT_DIVISOR));
-    if (amount <= 0n) {
+  async mergePositions(
+    conditionId: string,
+    upTokenId: string,
+    downTokenId: string,
+    mergeSize: number,
+  ): Promise<void> {
+    const requestedAmount = BigInt(Math.round(mergeSize * FIXED_POINT_DIVISOR));
+    if (requestedAmount <= 0n) {
       return;
     }
     if (this.config.dryRun) {
@@ -260,6 +271,20 @@ export class PolymarketClient {
     ]);
     if (negRisk) {
       const adapter = new Contract(NEG_RISK_ADAPTER_ADDRESS, NEG_RISK_MERGE_ABI, this.wallet);
+      const [upBal, downBal]: [BigNumber, BigNumber] = await Promise.all([
+        adapter["balanceOf(address,uint256)"](this.wallet.address, BigInt(upTokenId)) as Promise<BigNumber>,
+        adapter["balanceOf(address,uint256)"](this.wallet.address, BigInt(downTokenId)) as Promise<BigNumber>,
+      ]);
+      const amount = bigIntMin(requestedAmount, upBal.toBigInt(), downBal.toBigInt());
+      if (amount <= 0n) {
+        this.logger.warn("merge_skipped_insufficient_on_chain_balance", {
+          conditionId,
+          upBalance: upBal.toString(),
+          downBalance: downBal.toString(),
+          requested: requestedAmount.toString(),
+        });
+        return;
+      }
       const tx = await adapter["mergePositions(bytes32,uint256)"](
         utils.hexZeroPad(conditionId, 32),
         amount,
@@ -268,6 +293,20 @@ export class PolymarketClient {
       await tx.wait();
     } else {
       const ctf = new Contract(CTF_ADDRESS, CTF_ABI, this.wallet);
+      const [upBal, downBal]: [BigNumber, BigNumber] = await Promise.all([
+        ctf["balanceOf(address,uint256)"](this.wallet.address, BigInt(upTokenId)) as Promise<BigNumber>,
+        ctf["balanceOf(address,uint256)"](this.wallet.address, BigInt(downTokenId)) as Promise<BigNumber>,
+      ]);
+      const amount = bigIntMin(requestedAmount, upBal.toBigInt(), downBal.toBigInt());
+      if (amount <= 0n) {
+        this.logger.warn("merge_skipped_insufficient_on_chain_balance", {
+          conditionId,
+          upBalance: upBal.toString(),
+          downBalance: downBal.toString(),
+          requested: requestedAmount.toString(),
+        });
+        return;
+      }
       const tx = await ctf["mergePositions(address,bytes32,bytes32,uint256[],uint256)"](
         USDC_ADDRESS,
         utils.hexZeroPad("0x", 32),

@@ -38,7 +38,7 @@ export async function enforceActions(
       continue;
     }
     if (action.type === "MERGE_POSITIONS") {
-      await client.mergePositions(action.conditionId, action.upTokenId, action.mergeSize);
+      await client.mergePositions(action.conditionId, action.upTokenId, action.downTokenId, action.mergeSize);
       counters.positionsMerged += 1;
       logger.info("positions_merged", {
         conditionId: action.conditionId,

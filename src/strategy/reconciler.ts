@@ -48,6 +48,7 @@ export function reconcileEventState(state: EventOrderState, config: BotConfig): 
       type: "MERGE_POSITIONS",
       conditionId: state.event.eventId,
       upTokenId: state.event.upTokenId,
+      downTokenId: state.event.downTokenId,
       mergeSize,
       reason: "complementary_positions_held",
     });

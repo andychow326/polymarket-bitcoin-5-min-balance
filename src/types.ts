@@ -58,7 +58,7 @@ export type ReconcileAction =
   | { type: "PLACE_UP"; tokenId: string; clientOrderId: string; reason: string }
   | { type: "PLACE_DOWN"; tokenId: string; clientOrderId: string; reason: string }
   | { type: "CANCEL_ORDER"; orderId: string; reason: string }
-  | { type: "MERGE_POSITIONS"; conditionId: string; upTokenId: string; mergeSize: number; reason: string };
+  | { type: "MERGE_POSITIONS"; conditionId: string; upTokenId: string; downTokenId: string; mergeSize: number; reason: string };
 
 export interface HealthStatus {
   startedAt: string;
