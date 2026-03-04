@@ -19,6 +19,8 @@ function state(overrides: Partial<EventOrderState>): EventOrderState {
     },
     up: [],
     down: [],
+    upPositionSize: 0,
+    downPositionSize: 0,
     ...overrides
   };
 }
@@ -46,6 +48,30 @@ describe("reconcileEventState", () => {
       cfg
     );
     expect(actions.map((a) => a.type)).toEqual(["PLACE_DOWN"]);
+  });
+
+  it("does not place when position already held on both sides", () => {
+    const actions = reconcileEventState(
+      state({ upPositionSize: 5, downPositionSize: 5 }),
+      cfg
+    );
+    expect(actions.map((a) => a.type)).toEqual(["NOOP"]);
+  });
+
+  it("does not place up when only up position held", () => {
+    const actions = reconcileEventState(
+      state({ upPositionSize: 5 }),
+      cfg
+    );
+    expect(actions.map((a) => a.type)).toEqual(["PLACE_DOWN"]);
+  });
+
+  it("does not place down when only down position held", () => {
+    const actions = reconcileEventState(
+      state({ downPositionSize: 5 }),
+      cfg
+    );
+    expect(actions.map((a) => a.type)).toEqual(["PLACE_UP"]);
   });
 
   it("cancels all when non-tradable", () => {

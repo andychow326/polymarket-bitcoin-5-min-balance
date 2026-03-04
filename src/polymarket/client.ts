@@ -1,10 +1,15 @@
+import { Wallet } from "ethers";
+import { ClobClient, SignatureType, Side } from "@polymarket/clob-client";
+import type { ApiKeyCreds } from "@polymarket/clob-client";
+import { BuilderConfig } from "@polymarket/builder-signing-sdk";
 import { BotConfig } from "../config.js";
 import { Logger } from "../log.js";
-import { OpenOrder, PlaceOrderInput } from "../types.js";
+import { OpenOrder, PlaceOrderInput, Position } from "../types.js";
 
-interface GammaMarket {
+export interface GammaMarket {
   id?: string | number;
   conditionId?: string;
+  slug?: string;
   question?: string;
   title?: string;
   outcomes?: string[] | string;
@@ -17,65 +22,125 @@ interface GammaMarket {
   enableOrderBook?: boolean;
 }
 
+export interface GammaEvent {
+  id?: string;
+  slug?: string;
+  title?: string;
+  active?: boolean;
+  closed?: boolean;
+  archived?: boolean;
+  enableOrderBook?: boolean;
+  startDate?: string;
+  endDate?: string;
+  markets?: GammaMarket[];
+}
+
 interface PlaceOrderResult {
   orderId: string;
 }
 
+const FIXED_POINT_DIVISOR = 1_000_000;
+
 export class PolymarketClient {
+  private clobClient: ClobClient;
+  private readonly wallet: Wallet;
+  private heartbeatId: string | null = null;
+
   constructor(
     private readonly config: BotConfig,
-    private readonly logger: Logger
-  ) {}
+    private readonly logger: Logger,
+  ) {
+    const pk = config.polyPrivateKey.startsWith("0x")
+      ? config.polyPrivateKey
+      : `0x${config.polyPrivateKey}`;
+    this.wallet = new Wallet(pk);
+    // Start with an L1-only client (signer only, no API creds).
+    // initialize() will upgrade it to a full L2 client.
+    this.clobClient = this.buildClobClient(undefined);
+  }
 
-  async fetchCandidateMarkets(): Promise<GammaMarket[]> {
-    const url = new URL("/markets", this.config.gammaBaseUrl);
-    url.searchParams.set("limit", "500");
-    const response = await fetch(url, { headers: this.baseHeaders() });
-    await this.ensureOk(response, "fetchCandidateMarkets");
-    const json = (await response.json()) as unknown;
-    if (!Array.isArray(json)) {
-      throw new Error("Gamma markets response is not an array");
+  async initialize(): Promise<void> {
+    let creds: ApiKeyCreds | undefined;
+    this.logger.info("deriving_api_key_from_private_key");
+    creds = await this.clobClient.deriveApiKey();
+    this.logger.info("api_key_derived", { key: creds.key });
+
+    this.clobClient = this.buildClobClient(creds);
+  }
+
+  private buildClobClient(creds: ApiKeyCreds | undefined): ClobClient {
+    return new ClobClient(
+      this.config.clobBaseUrl,
+      137,
+      this.wallet,
+      creds,
+      this.config.signatureType as SignatureType,
+      this.config.polyAddress,
+    );
+  }
+
+  async fetchEventBySlug(slug: string): Promise<GammaEvent | null> {
+    const url = new URL(
+      `/events/slug/${encodeURIComponent(slug)}`,
+      this.config.gammaBaseUrl,
+    );
+    const response = await fetch(url);
+    if (response.status === 404) {
+      return null;
     }
-    return json as GammaMarket[];
+    await this.ensureOk(response, "fetchEventBySlug");
+    return (await response.json()) as GammaEvent;
   }
 
   async fetchOpenOrders(): Promise<OpenOrder[]> {
-    const url = new URL("/data/orders", this.config.clobBaseUrl);
+    const raw = await this.clobClient.getOpenOrders();
+    if (!Array.isArray(raw)) {
+      throw new Error(`Unexpected open orders payload: ${JSON.stringify(raw)}`);
+    }
+    return raw
+      .map((entry) => this.toOpenOrder(entry))
+      .filter(Boolean) as OpenOrder[];
+  }
+
+  async fetchPositions(): Promise<Position[]> {
+    const url = new URL("/positions", this.config.dataApiBaseUrl);
     url.searchParams.set("user", this.config.polyAddress);
-    url.searchParams.set("status", "OPEN");
-    const response = await fetch(url, { headers: this.baseHeaders() });
-    await this.ensureOk(response, "fetchOpenOrders");
-    const json = (await response.json()) as unknown;
-    const ordersRaw = this.readOpenOrdersArray(json);
-    return ordersRaw.map((entry) => this.toOpenOrder(entry)).filter(Boolean) as OpenOrder[];
+    const response = await fetch(url);
+    await this.ensureOk(response, "fetchPositions");
+    const raw = (await response.json()) as unknown[];
+    if (!Array.isArray(raw)) {
+      throw new Error(`Unexpected positions payload: ${JSON.stringify(raw)}`);
+    }
+    return raw
+      .map((entry) => this.toPosition(entry))
+      .filter(Boolean) as Position[];
   }
 
   async placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResult> {
     if (this.config.dryRun) {
-      this.logger.info("dry-run place order", input as unknown as Record<string, unknown>);
+      this.logger.info(
+        "dry-run place order",
+        input as unknown as Record<string, unknown>,
+      );
       return { orderId: `dry-${input.clientOrderId}` };
     }
-    const url = new URL("/order", this.config.clobBaseUrl);
-    const body = {
-      token_id: input.tokenId,
-      side: input.side,
-      price: input.price,
-      size: input.size,
-      order_type: "GTC",
-      client_order_id: input.clientOrderId
-    };
-    const response = await fetch(url, {
-      method: "POST",
-      headers: this.jsonHeaders(),
-      body: JSON.stringify(body)
-    });
-    await this.ensureOk(response, "placeOrder");
-    const json = (await response.json()) as Record<string, unknown>;
-    const orderId = String(json.orderId ?? json.id ?? "");
-    if (!orderId) {
-      throw new Error(`placeOrder response missing order id: ${JSON.stringify(json)}`);
+    const tickSize = await this.clobClient.getTickSize(input.tokenId);
+    const negRisk = await this.clobClient.getNegRisk(input.tokenId);
+    const response = await this.clobClient.createAndPostOrder(
+      {
+        tokenID: input.tokenId,
+        price: input.price,
+        size: input.size,
+        side: Side.BUY,
+      },
+      { tickSize, negRisk },
+    );
+    if (!response.success) {
+      throw new Error(
+        `placeOrder failed: ${String(response.errorMsg ?? JSON.stringify(response))}`,
+      );
     }
-    return { orderId };
+    return { orderId: String(response.orderID) };
   }
 
   async cancelOrder(orderId: string): Promise<void> {
@@ -83,28 +148,31 @@ export class PolymarketClient {
       this.logger.info("dry-run cancel order", { orderId });
       return;
     }
-    const url = new URL(`/data/orders/${encodeURIComponent(orderId)}`, this.config.clobBaseUrl);
-    const response = await fetch(url, {
-      method: "DELETE",
-      headers: this.baseHeaders()
-    });
-    await this.ensureOk(response, "cancelOrder");
+    await this.clobClient.cancelOrder({ orderID: orderId });
   }
 
-  private readOpenOrdersArray(input: unknown): unknown[] {
-    if (Array.isArray(input)) {
-      return input;
+  async sendHeartbeat(): Promise<void> {
+    try {
+      const response = await this.clobClient.postHeartbeat(this.heartbeatId);
+      this.heartbeatId = response.heartbeat_id ?? null;
+    } catch (error) {
+      this.logger.warn("heartbeat_failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
-    if (typeof input === "object" && input !== null) {
-      const record = input as Record<string, unknown>;
-      if (Array.isArray(record.data)) {
-        return record.data;
-      }
-      if (Array.isArray(record.orders)) {
-        return record.orders;
-      }
+  }
+
+  private toPosition(entry: unknown): Position | undefined {
+    if (typeof entry !== "object" || entry === null) {
+      return undefined;
     }
-    throw new Error(`Unexpected open orders payload shape: ${JSON.stringify(input)}`);
+    const o = entry as Record<string, unknown>;
+    const tokenId = String(o.asset ?? "");
+    const size = Number(o.size ?? 0);
+    if (!tokenId || Number.isNaN(size) || size <= 0) {
+      return undefined;
+    }
+    return { tokenId, size };
   }
 
   private toOpenOrder(entry: unknown): OpenOrder | undefined {
@@ -112,48 +180,33 @@ export class PolymarketClient {
       return undefined;
     }
     const o = entry as Record<string, unknown>;
-    const orderId = String(o.id ?? o.order_id ?? o.orderId ?? "");
-    const tokenId = String(o.token_id ?? o.asset_id ?? o.tokenId ?? "");
+    const orderId = String(o.id ?? "");
+    const tokenId = String(o.asset_id ?? "");
     const price = Number(o.price);
-    const size = Number(o.size ?? o.original_size ?? o.initial_size);
-    const hasRemainingSize = o.remaining_size !== undefined || o.remainingSize !== undefined;
-    const remaining = hasRemainingSize
-      ? Number(o.remaining_size ?? o.remainingSize)
-      : Number(o.size ?? o.original_size ?? o.initial_size) - Number(o.size_matched ?? 0);
+    const originalSize = Number(o.original_size) / FIXED_POINT_DIVISOR;
+    const sizeMatched = Number(o.size_matched ?? 0) / FIXED_POINT_DIVISOR;
+    const remainingSize = Math.max(originalSize - sizeMatched, 0);
     const status = String(o.status ?? "OPEN");
-    if (!orderId || !tokenId || Number.isNaN(price) || Number.isNaN(size) || Number.isNaN(remaining)) {
+    if (
+      !orderId ||
+      !tokenId ||
+      Number.isNaN(price) ||
+      Number.isNaN(originalSize)
+    ) {
       return undefined;
     }
     const result: OpenOrder = {
       orderId,
       tokenId,
       price,
-      originalSize: size,
-      remainingSize: Math.max(remaining, 0),
-      status
+      originalSize,
+      remainingSize,
+      status,
     };
-    if (o.created_at) {
+    if (o.created_at !== undefined) {
       result.createdAt = String(o.created_at);
     }
-    if (o.client_order_id) {
-      result.clientOrderId = String(o.client_order_id);
-    }
     return result;
-  }
-
-  private baseHeaders(): Record<string, string> {
-    return {
-      "X-API-KEY": this.config.polyApiKey,
-      "X-API-SECRET": this.config.polyApiSecret,
-      "X-PRIVATE-KEY": this.config.polyPrivateKey
-    };
-  }
-
-  private jsonHeaders(): Record<string, string> {
-    return {
-      ...this.baseHeaders(),
-      "content-type": "application/json"
-    };
   }
 
   private async ensureOk(response: Response, action: string): Promise<void> {
@@ -165,7 +218,9 @@ export class PolymarketClient {
   }
 }
 
-export function parseOutcomes(raw: GammaMarket): { upTokenId: string; downTokenId: string } | undefined {
+export function parseOutcomes(
+  raw: GammaMarket,
+): { upTokenId: string; downTokenId: string } | undefined {
   const outcomes = arrayFromPossiblySerialized(raw.outcomes);
   const tokenIds = arrayFromPossiblySerialized(raw.clobTokenIds);
   if (outcomes.length !== tokenIds.length || outcomes.length < 2) {

@@ -22,10 +22,17 @@ export interface OpenOrder {
   clientOrderId?: string;
 }
 
+export interface Position {
+  tokenId: string;
+  size: number;
+}
+
 export interface EventOrderState {
   event: EligibleEvent;
   up: OpenOrder[];
   down: OpenOrder[];
+  upPositionSize: number;
+  downPositionSize: number;
 }
 
 export interface PlaceOrderInput {

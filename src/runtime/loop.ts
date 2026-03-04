@@ -17,7 +17,11 @@ function nearEqual(a: number, b: number, epsilon = 1e-6): boolean {
   return Math.abs(a - b) <= epsilon;
 }
 
-function groupOrdersByEvent(events: EligibleEvent[], orders: OpenOrder[], targetPrice: number): Map<string, { up: OpenOrder[]; down: OpenOrder[] }> {
+function groupOrdersByEvent(
+  events: EligibleEvent[],
+  orders: OpenOrder[],
+  targetPrice: number,
+): Map<string, { up: OpenOrder[]; down: OpenOrder[] }> {
   const byToken = new Map<string, { eventId: string; side: "UP" | "DOWN" }>();
   for (const event of events) {
     byToken.set(event.upTokenId, { eventId: event.eventId, side: "UP" });
@@ -48,7 +52,12 @@ function groupOrdersByEvent(events: EligibleEvent[], orders: OpenOrder[], target
   return grouped;
 }
 
-export async function runDaemonLoop({ config, logger, client, health }: LoopDeps): Promise<void> {
+export async function runDaemonLoop({
+  config,
+  logger,
+  client,
+  health,
+}: LoopDeps): Promise<void> {
   let running = false;
 
   const runCycle = async (): Promise<void> => {
@@ -59,8 +68,16 @@ export async function runDaemonLoop({ config, logger, client, health }: LoopDeps
     running = true;
     try {
       const events = await discoverBtc5MinEvents(client, config, logger);
-      const orders = await client.fetchOpenOrders();
+      logger.info("events_discovered", { events: events.length });
+      const [orders, positions] = await Promise.all([
+        client.fetchOpenOrders(),
+        client.fetchPositions(),
+      ]);
       const grouped = groupOrdersByEvent(events, orders, config.orderPrice);
+      const positionsByToken = new Map<string, number>();
+      for (const pos of positions) {
+        positionsByToken.set(pos.tokenId, pos.size);
+      }
       let ordersPlacedUp = 0;
       let ordersPlacedDown = 0;
       let ordersCancelled = 0;
@@ -71,9 +88,11 @@ export async function runDaemonLoop({ config, logger, client, health }: LoopDeps
           {
             event,
             up: bucket.up,
-            down: bucket.down
+            down: bucket.down,
+            upPositionSize: positionsByToken.get(event.upTokenId) ?? 0,
+            downPositionSize: positionsByToken.get(event.downTokenId) ?? 0,
           },
-          config
+          config,
         );
         const counters = await enforceActions(actions, client, config, logger);
         ordersPlacedUp += counters.ordersPlacedUp;
@@ -86,15 +105,16 @@ export async function runDaemonLoop({ config, logger, client, health }: LoopDeps
       logger.info("reconcile_cycle_complete", {
         events_scanned: events.length,
         open_orders_scanned: orders.length,
+        positions_scanned: positions.length,
         orders_placed_up: ordersPlacedUp,
         orders_placed_down: ordersPlacedDown,
-        orders_cancelled: ordersCancelled
+        orders_cancelled: ordersCancelled,
       });
     } catch (error) {
       health.consecutiveFailures += 1;
       logger.error("reconcile_cycle_failed", {
         error: error instanceof Error ? error.message : String(error),
-        consecutive_failures: health.consecutiveFailures
+        consecutive_failures: health.consecutiveFailures,
       });
     } finally {
       running = false;
@@ -105,4 +125,8 @@ export async function runDaemonLoop({ config, logger, client, health }: LoopDeps
   setInterval(() => {
     void runCycle();
   }, config.scanIntervalSeconds * 1000);
+
+  setInterval(() => {
+    void client.sendHeartbeat();
+  }, 5_000);
 }

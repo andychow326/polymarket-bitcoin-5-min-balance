@@ -1,14 +1,15 @@
 export interface BotConfig {
-  polyApiKey: string;
-  polyApiSecret: string;
   polyPrivateKey: string;
   polyAddress: string;
+  signatureType: 0 | 1 | 2;
   clobBaseUrl: string;
   gammaBaseUrl: string;
+  dataApiBaseUrl: string;
   orderPrice: number;
   orderSizeShares: number;
   scanIntervalSeconds: number;
-  marketTitleRegex: RegExp;
+  marketSlugPrefix: string;
+  tradingCutoffSeconds: number;
   maxConcurrentEvents?: number;
   healthPort: number;
   logLevel: "debug" | "info" | "warn" | "error";
@@ -27,7 +28,9 @@ function asPositiveNumber(name: string, defaultValue?: number): number {
   const raw = process.env[name];
   const value = raw === undefined ? defaultValue : Number(raw);
   if (value === undefined || Number.isNaN(value) || value <= 0) {
-    throw new Error(`Invalid positive number for ${name}: ${raw ?? "undefined"}`);
+    throw new Error(
+      `Invalid positive number for ${name}: ${raw ?? "undefined"}`,
+    );
   }
   return value;
 }
@@ -36,7 +39,9 @@ function asInt(name: string, defaultValue: number): number {
   const raw = process.env[name];
   const value = raw === undefined ? defaultValue : Number(raw);
   if (!Number.isInteger(value) || value <= 0) {
-    throw new Error(`Invalid positive integer for ${name}: ${raw ?? "undefined"}`);
+    throw new Error(
+      `Invalid positive integer for ${name}: ${raw ?? "undefined"}`,
+    );
   }
   return value;
 }
@@ -59,21 +64,26 @@ function parsePrice(raw: string | undefined): number {
 
 function parseLogLevel(raw?: string): BotConfig["logLevel"] {
   const normalized = (raw ?? "info").toLowerCase();
-  if (normalized === "debug" || normalized === "info" || normalized === "warn" || normalized === "error") {
+  if (
+    normalized === "debug" ||
+    normalized === "info" ||
+    normalized === "warn" ||
+    normalized === "error"
+  ) {
     return normalized;
   }
   throw new Error(`Invalid LOG_LEVEL: ${raw}`);
 }
 
-function parseRegex(raw?: string): RegExp {
-  const source =
-    raw ??
-    String.raw`\bbitcoin\b.*\b(5\s*(min|minute|minutes)|5m)\b|\b(5\s*(min|minute|minutes)|5m)\b.*\bbitcoin\b`;
-  try {
-    return new RegExp(source, "i");
-  } catch (error) {
-    throw new Error(`Invalid MARKET_TITLE_REGEX: ${String(error)}`);
+
+function parseSignatureType(raw?: string): 0 | 1 | 2 {
+  const value = raw === undefined ? 2 : Number(raw);
+  if (value !== 0 && value !== 1 && value !== 2) {
+    throw new Error(
+      `SIGNATURE_TYPE must be 0 (EOA), 1 (POLY_PROXY), or 2 (GNOSIS_SAFE), got: ${raw ?? "undefined"}`,
+    );
   }
+  return value as 0 | 1 | 2;
 }
 
 function parseOptionalInt(name: string): number | undefined {
@@ -91,19 +101,24 @@ function parseOptionalInt(name: string): number | undefined {
 export function loadConfig(): BotConfig {
   const maxConcurrentEvents = parseOptionalInt("MAX_CONCURRENT_EVENTS");
   return {
-    polyApiKey: required("POLY_API_KEY"),
-    polyApiSecret: required("POLY_API_SECRET"),
     polyPrivateKey: required("POLY_PRIVATE_KEY"),
     polyAddress: required("POLY_ADDRESS"),
-    clobBaseUrl: process.env.CLOB_BASE_URL?.trim() || "https://clob.polymarket.com",
-    gammaBaseUrl: process.env.GAMMA_BASE_URL?.trim() || "https://gamma-api.polymarket.com",
+    signatureType: parseSignatureType(process.env.SIGNATURE_TYPE),
+    clobBaseUrl:
+      process.env.CLOB_BASE_URL?.trim() || "https://clob.polymarket.com",
+    gammaBaseUrl:
+      process.env.GAMMA_BASE_URL?.trim() || "https://gamma-api.polymarket.com",
+    dataApiBaseUrl:
+      process.env.DATA_API_BASE_URL?.trim() || "https://data-api.polymarket.com",
     orderPrice: parsePrice(process.env.ORDER_PRICE),
     orderSizeShares: asPositiveNumber("ORDER_SIZE_SHARES"),
     scanIntervalSeconds: asInt("SCAN_INTERVAL_SECONDS", 15),
-    marketTitleRegex: parseRegex(process.env.MARKET_TITLE_REGEX),
+    marketSlugPrefix:
+      process.env.MARKET_SLUG_PREFIX?.trim() || "btc-updown-5m-",
+    tradingCutoffSeconds: asInt("TRADING_CUTOFF_SECONDS", 90),
     ...(maxConcurrentEvents ? { maxConcurrentEvents } : {}),
     healthPort: asInt("HEALTH_PORT", 8080),
     logLevel: parseLogLevel(process.env.LOG_LEVEL),
-    dryRun: asBool("DRY_RUN", false)
+    dryRun: asBool("DRY_RUN", false),
   };
 }

@@ -14,6 +14,7 @@ async function main(): Promise<void> {
   };
   const healthServer = startHealthServer(config.healthPort, health);
   const client = new PolymarketClient(config, logger);
+  await client.initialize();
 
   const shutdown = (signal: NodeJS.Signals): void => {
     logger.info("shutdown_signal_received", { signal });

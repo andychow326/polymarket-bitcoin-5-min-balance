@@ -42,14 +42,14 @@ export function reconcileEventState(state: EventOrderState, config: BotConfig): 
     }
   }
 
-  const hasUp = upOrders.length > 0;
-  const hasDown = downOrders.length > 0;
+  const hasUp = upOrders.length > 0 || state.upPositionSize > 0;
+  const hasDown = downOrders.length > 0 || state.downPositionSize > 0;
   if (!hasUp) {
     actions.push({
       type: "PLACE_UP",
       tokenId: state.event.upTokenId,
       clientOrderId: clientOrderId(state.event.eventId, "up"),
-      reason: "missing_up_order"
+      reason: "missing_up_order_and_position"
     });
   }
   if (!hasDown) {
@@ -57,7 +57,7 @@ export function reconcileEventState(state: EventOrderState, config: BotConfig): 
       type: "PLACE_DOWN",
       tokenId: state.event.downTokenId,
       clientOrderId: clientOrderId(state.event.eventId, "down"),
-      reason: "missing_down_order"
+      reason: "missing_down_order_and_position"
     });
   }
   if (actions.length === 0) {

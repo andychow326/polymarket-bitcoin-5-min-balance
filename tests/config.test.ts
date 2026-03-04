@@ -8,8 +8,6 @@ afterEach(() => {
 });
 
 function applyBaseEnv(): void {
-  process.env.POLY_API_KEY = "k";
-  process.env.POLY_API_SECRET = "s";
   process.env.POLY_PRIVATE_KEY = "p";
   process.env.POLY_ADDRESS = "0xabc";
   process.env.ORDER_SIZE_SHARES = "10";
@@ -32,7 +30,7 @@ describe("loadConfig", () => {
 
   it("throws on missing required key", () => {
     applyBaseEnv();
-    delete process.env.POLY_API_KEY;
-    expect(() => loadConfig()).toThrow(/POLY_API_KEY/);
+    delete process.env.POLY_PRIVATE_KEY;
+    expect(() => loadConfig()).toThrow(/POLY_PRIVATE_KEY/);
   });
 });
