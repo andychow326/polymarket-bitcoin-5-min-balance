@@ -324,9 +324,23 @@ export class PolymarketClient {
       const response = await this.clobClient.postHeartbeat(this.heartbeatId);
       this.heartbeatId = response.heartbeat_id ?? null;
     } catch (error) {
-      this.logger.warn("heartbeat_failed", {
-        error: error instanceof Error ? error.message : String(error),
-      });
+      // The CLOB API returns the current valid heartbeat_id in the error body
+      // when the client sends a stale or null ID (e.g. after a bot restart).
+      // Recover it so subsequent heartbeats succeed without waiting for the old
+      // server-side session to expire.
+      const errData = (error as Record<string, unknown>)?.data as
+        | Record<string, unknown>
+        | undefined;
+      const recoveredId =
+        typeof errData?.heartbeat_id === "string" ? errData.heartbeat_id : null;
+      if (recoveredId) {
+        this.heartbeatId = recoveredId;
+        this.logger.warn("heartbeat_id_recovered", { heartbeat_id: recoveredId });
+      } else {
+        this.logger.warn("heartbeat_failed", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
   }
 

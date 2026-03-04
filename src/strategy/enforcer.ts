@@ -49,25 +49,35 @@ export async function enforceActions(
       continue;
     }
     if (action.type === "PLACE_UP" || action.type === "PLACE_DOWN") {
-      await client.placeOrder({
-        tokenId: action.tokenId,
-        price: config.orderPrice,
-        size: config.orderSizeShares,
-        side: "BUY",
-        clientOrderId: action.clientOrderId
-      });
-      if (action.type === "PLACE_UP") {
-        counters.ordersPlacedUp += 1;
-      } else {
-        counters.ordersPlacedDown += 1;
+      const side = action.type === "PLACE_UP" ? "UP" : "DOWN";
+      try {
+        await client.placeOrder({
+          tokenId: action.tokenId,
+          price: config.orderPrice,
+          size: config.orderSizeShares,
+          side: "BUY",
+          clientOrderId: action.clientOrderId,
+        });
+        if (action.type === "PLACE_UP") {
+          counters.ordersPlacedUp += 1;
+        } else {
+          counters.ordersPlacedDown += 1;
+        }
+        logger.info("order_placed", {
+          side,
+          tokenId: action.tokenId,
+          price: config.orderPrice,
+          size: config.orderSizeShares,
+          reason: action.reason,
+        });
+      } catch (err) {
+        logger.error("order_place_failed", {
+          side,
+          tokenId: action.tokenId,
+          reason: action.reason,
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
-      logger.info("order_placed", {
-        side: action.type === "PLACE_UP" ? "UP" : "DOWN",
-        tokenId: action.tokenId,
-        price: config.orderPrice,
-        size: config.orderSizeShares,
-        reason: action.reason
-      });
       await sleep(120);
     }
   }
