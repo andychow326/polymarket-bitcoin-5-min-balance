@@ -21,6 +21,8 @@ function state(overrides: Partial<EventOrderState>): EventOrderState {
     down: [],
     upPositionSize: 0,
     downPositionSize: 0,
+    upTraded: false,
+    downTraded: false,
     ...overrides
   };
 }
@@ -85,6 +87,41 @@ describe("reconcileEventState", () => {
       cfg
     );
     expect(actions.map((a) => a.type)).toEqual(["PLACE_UP"]);
+  });
+
+  it("does not re-order either side when both have already been traded", () => {
+    const actions = reconcileEventState(
+      state({ upTraded: true, downTraded: true }),
+      cfg
+    );
+    expect(actions.map((a) => a.type)).toEqual(["NOOP"]);
+  });
+
+  it("does not re-order up side when already traded, still places down", () => {
+    const actions = reconcileEventState(
+      state({ upTraded: true }),
+      cfg
+    );
+    expect(actions.map((a) => a.type)).toEqual(["PLACE_DOWN"]);
+  });
+
+  it("does not re-order down side when already traded, still places up", () => {
+    const actions = reconcileEventState(
+      state({ downTraded: true }),
+      cfg
+    );
+    expect(actions.map((a) => a.type)).toEqual(["PLACE_UP"]);
+  });
+
+  it("merges positions but skips re-ordering when both sides already traded", () => {
+    const actions = reconcileEventState(
+      state({ upPositionSize: 5, downPositionSize: 5, upTraded: true, downTraded: true }),
+      cfg
+    );
+    // merge happens (positions present), but no PLACE since both sides traded
+    expect(actions.map((a) => a.type)).toEqual(["MERGE_POSITIONS"]);
+    const merge = actions[0] as { type: "MERGE_POSITIONS"; mergeSize: number };
+    expect(merge.mergeSize).toBe(5);
   });
 
   it("cancels all when non-tradable", () => {

@@ -39,6 +39,10 @@ export interface EventOrderState {
   down: OpenOrder[];
   upPositionSize: number;
   downPositionSize: number;
+  /** True if any trade has ever been matched for the UP token of this event. */
+  upTraded: boolean;
+  /** True if any trade has ever been matched for the DOWN token of this event. */
+  downTraded: boolean;
 }
 
 export interface PlaceOrderInput {

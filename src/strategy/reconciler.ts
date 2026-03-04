@@ -55,8 +55,8 @@ export function reconcileEventState(state: EventOrderState, config: BotConfig): 
 
   const postMergeUpSize = state.upPositionSize - mergeSize;
   const postMergeDownSize = state.downPositionSize - mergeSize;
-  const hasUp = upOrders.length > 0 || postMergeUpSize > 0;
-  const hasDown = downOrders.length > 0 || postMergeDownSize > 0;
+  const hasUp = upOrders.length > 0 || postMergeUpSize > 0 || state.upTraded;
+  const hasDown = downOrders.length > 0 || postMergeDownSize > 0 || state.downTraded;
   if (!hasUp) {
     actions.push({
       type: "PLACE_UP",

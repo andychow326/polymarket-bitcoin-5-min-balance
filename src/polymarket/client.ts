@@ -165,6 +165,22 @@ export class PolymarketClient {
     await this.clobClient.cancelOrder({ orderID: orderId });
   }
 
+  async fetchTradesForEvent(
+    conditionId: string,
+    upTokenId: string,
+    downTokenId: string,
+  ): Promise<{ upTraded: boolean; downTraded: boolean }> {
+    const trades = await this.clobClient.getTrades({ market: conditionId }, true);
+    let upTraded = false;
+    let downTraded = false;
+    for (const trade of trades) {
+      if (trade.asset_id === upTokenId) upTraded = true;
+      if (trade.asset_id === downTokenId) downTraded = true;
+      if (upTraded && downTraded) break;
+    }
+    return { upTraded, downTraded };
+  }
+
   async fetchRedeemablePositions(): Promise<RedeemablePosition[]> {
     const url = new URL("/positions", this.config.dataApiBaseUrl);
     url.searchParams.set("user", this.config.polyAddress);

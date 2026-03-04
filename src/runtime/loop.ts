@@ -69,14 +69,27 @@ export async function runDaemonLoop({
     try {
       const events = await discoverBtc5MinEvents(client, config, logger);
       logger.info("events_discovered", { events: events.length });
-      const [orders, positions] = await Promise.all([
+      const [orders, positions, tradesPerEvent] = await Promise.all([
         client.fetchOpenOrders(),
         client.fetchPositions(),
+        Promise.all(
+          events.map((e) =>
+            client.fetchTradesForEvent(e.eventId, e.upTokenId, e.downTokenId),
+          ),
+        ),
       ]);
       const grouped = groupOrdersByEvent(events, orders, config.orderPrice);
       const positionsByToken = new Map<string, number>();
       for (const pos of positions) {
         positionsByToken.set(pos.tokenId, pos.size);
+      }
+      const tradesByEvent = new Map<string, { upTraded: boolean; downTraded: boolean }>();
+      for (let i = 0; i < events.length; i++) {
+        const event = events[i];
+        const trades = tradesPerEvent[i];
+        if (event && trades) {
+          tradesByEvent.set(event.eventId, trades);
+        }
       }
       let ordersPlacedUp = 0;
       let ordersPlacedDown = 0;
@@ -85,6 +98,7 @@ export async function runDaemonLoop({
 
       for (const event of events) {
         const bucket = grouped.get(event.eventId) ?? { up: [], down: [] };
+        const trades = tradesByEvent.get(event.eventId) ?? { upTraded: false, downTraded: false };
         const actions = reconcileEventState(
           {
             event,
@@ -92,6 +106,8 @@ export async function runDaemonLoop({
             down: bucket.down,
             upPositionSize: positionsByToken.get(event.upTokenId) ?? 0,
             downPositionSize: positionsByToken.get(event.downTokenId) ?? 0,
+            upTraded: trades.upTraded,
+            downTraded: trades.downTraded,
           },
           config,
         );
